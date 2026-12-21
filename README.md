@@ -29,7 +29,22 @@ vignette, chromatic aberration).
 
 ## Installation
 
-Requires **Linux with glibc**, **OpenGL 3.3+**, and **Rust stable** (build only).
+Requires **Linux with glibc** or **macOS** (Apple Silicon / Intel), **OpenGL 3.3+**, and **Rust stable** (build only).
+
+#### macOS notes
+
+Injection uses `DYLD_INSERT_LIBRARIES` and dyld interposing of `CGLFlushDrawable`
+(plus a swizzle of `-[NSOpenGLContext flushBuffer]`). macOS ignores `DYLD_*`
+variables for hardened-runtime apps, which includes the official kitty and
+Alacritty releases. Make an ad-hoc re-signed copy and let `crtty` find it:
+
+```bash
+cp -R /Applications/kitty.app ~/Applications/kitty.app
+codesign --force --deep --sign - ~/Applications/kitty.app
+```
+
+`crtty` looks in `PATH`, `/Applications` and `~/Applications` for the app.
+Homebrew-installed `kitty` / `alacritty` binaries work the same way once signed ad-hoc.
 
 ### From source
 

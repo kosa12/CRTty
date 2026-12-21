@@ -1,6 +1,13 @@
 pub mod effects;
 pub mod gl;
 
+#[cfg(target_os = "linux")]
+#[path = "hook_linux.rs"]
+#[doc(hidden)]
+pub mod hook;
+
+#[cfg(target_os = "macos")]
+#[path = "hook_macos.rs"]
 #[doc(hidden)]
 pub mod hook;
 
@@ -72,6 +79,7 @@ macro_rules! main {
             }
         }
 
+        #[cfg(target_os = "linux")]
         #[no_mangle]
         pub unsafe extern "C" fn dlsym(
             handle: *mut $crate::__libc::c_void,
@@ -81,6 +89,7 @@ macro_rules! main {
             $crate::hook::intercepted_dlsym(handle, symbol)
         }
 
+        #[cfg(target_os = "linux")]
         #[no_mangle]
         pub unsafe extern "C" fn eglSwapBuffers(
             dpy: *mut $crate::__libc::c_void,
@@ -90,6 +99,7 @@ macro_rules! main {
             $crate::hook::egl_swap_direct(dpy, surface)
         }
 
+        #[cfg(target_os = "linux")]
         #[no_mangle]
         pub unsafe extern "C" fn eglSwapBuffersWithDamageEXT(
             dpy: *mut $crate::__libc::c_void,
@@ -101,6 +111,7 @@ macro_rules! main {
             $crate::hook::egl_swap_damage_direct(dpy, surface, rects, n_rects)
         }
 
+        #[cfg(target_os = "linux")]
         #[no_mangle]
         pub unsafe extern "C" fn eglSwapBuffersWithDamageKHR(
             dpy: *mut $crate::__libc::c_void,
@@ -112,6 +123,7 @@ macro_rules! main {
             $crate::hook::egl_swap_damage_direct(dpy, surface, rects, n_rects)
         }
 
+        #[cfg(target_os = "linux")]
         #[no_mangle]
         pub unsafe extern "C" fn glXSwapBuffers(
             dpy: *mut $crate::__libc::c_void,
@@ -121,6 +133,7 @@ macro_rules! main {
             $crate::hook::glx_swap_direct(dpy, drawable)
         }
 
+        #[cfg(target_os = "linux")]
         #[no_mangle]
         pub unsafe extern "C" fn eglGetProcAddress(
             name: *const $crate::__libc::c_char,
@@ -128,5 +141,41 @@ macro_rules! main {
             $crate::__register_pass_fn(__crtty_run_pass);
             $crate::hook::egl_get_proc_direct(name)
         }
+
+        #[cfg(target_os = "macos")]
+        unsafe extern "C" fn __crtty_cgl_flush(
+            ctx: *mut $crate::__libc::c_void,
+        ) -> i32 {
+            $crate::__register_pass_fn(__crtty_run_pass);
+            $crate::hook::cgl_flush_direct(ctx)
+        }
+
+        #[cfg(target_os = "macos")]
+        #[repr(C)]
+        struct __CrttyInterpose {
+            replacement: *const $crate::__libc::c_void,
+            replacee: *const $crate::__libc::c_void,
+        }
+        #[cfg(target_os = "macos")]
+        unsafe impl Sync for __CrttyInterpose {}
+
+        #[cfg(target_os = "macos")]
+        #[used]
+        #[link_section = "__DATA,__interpose"]
+        static __CRTTY_INTERPOSE: [__CrttyInterpose; 1] = [__CrttyInterpose {
+            replacement: __crtty_cgl_flush as *const $crate::__libc::c_void,
+            replacee: $crate::hook::CGLFlushDrawable as *const $crate::__libc::c_void,
+        }];
+
+        #[cfg(target_os = "macos")]
+        extern "C" fn __crtty_init() {
+            eprintln!("[CRTty] dylib loaded");
+            $crate::__register_pass_fn(__crtty_run_pass);
+            unsafe { $crate::hook::install() };
+        }
+        #[cfg(target_os = "macos")]
+        #[used]
+        #[link_section = "__DATA,__mod_init_func"]
+        static __CRTTY_MOD_INIT: extern "C" fn() = __crtty_init;
     };
 }
