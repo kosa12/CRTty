@@ -2,6 +2,11 @@ use std::env;
 use std::os::unix::process::CommandExt;
 use std::process::Command;
 
+#[cfg(target_os = "macos")]
+const LIB_EXT: &str = "dylib";
+#[cfg(not(target_os = "macos"))]
+const LIB_EXT: &str = "so";
+
 const EFFECTS: &[&str] = &["crt", "greyscale", "invert"];
 
 fn main() {
@@ -93,9 +98,19 @@ fn main() {
         std::process::exit(1);
     }
 
-    let err = Command::new(&app)
+    let program = resolve_app(&app);
+
+    #[cfg(target_os = "macos")]
+    warn_if_hardened(&program);
+
+    let mut cmd = Command::new(&program);
+    #[cfg(target_os = "macos")]
+    cmd.env("DYLD_INSERT_LIBRARIES", &lib);
+    #[cfg(not(target_os = "macos"))]
+    cmd.env("LD_PRELOAD", &lib);
+
+    let err = cmd
         .args(&app_args)
-        .env("LD_PRELOAD", &lib)
         .env("ENABLE_CRTTY", "1")
         .env("CRTTY_APP", &app)
         .env("CRTTY_EFFECT", &effect)
@@ -103,6 +118,45 @@ fn main() {
 
     eprintln!("crtty: failed to launch {app}: {err}");
     std::process::exit(1);
+}
+
+/// Find the executable for `app`. On macOS this also looks inside `.app` bundles.
+fn resolve_app(app: &str) -> String {
+    #[cfg(target_os = "macos")]
+    {
+        if let Ok(p) = env::var("CRTTY_APP_PATH") {
+            return p;
+        }
+        let name = match app {
+            "kitty" => "kitty",
+            _ => "Alacritty",
+        };
+        let home = env::var("HOME").unwrap_or_default();
+        // ~/Applications first: that is where the re-signed copy lives.
+        for base in [format!("{home}/Applications"), "/Applications".to_string()] {
+            let p = format!("{base}/{name}.app/Contents/MacOS/{app}");
+            if std::path::Path::new(&p).is_file() {
+                return p;
+            }
+        }
+    }
+    app.to_string()
+}
+
+/// macOS strips DYLD_* variables for hardened-runtime apps.
+#[cfg(target_os = "macos")]
+fn warn_if_hardened(program: &str) {
+    let Some(idx) = program.find(".app/") else { return };
+    let bundle = &program[..idx + 4];
+    let out = Command::new("codesign").args(["-d", "--verbose=2", bundle]).output();
+    if let Ok(o) = out {
+        let text = String::from_utf8_lossy(&o.stderr);
+        if text.contains("runtime") {
+            eprintln!("crtty: warning: {bundle} uses the hardened runtime, so macOS will");
+            eprintln!("       ignore DYLD_INSERT_LIBRARIES. Make a re-signed copy:");
+            eprintln!("         cp -R {bundle} ~/Applications/ && codesign --force --deep --sign - ~/Applications/$(basename {bundle})");
+        }
+    }
 }
 
 fn find_lib() -> String {
@@ -114,14 +168,14 @@ fn find_lib() -> String {
             let lib = bin_dir
                 .parent()
                 .unwrap_or(bin_dir)
-                .join("lib/libcrtty_crt.so");
+                .join(format!("lib/libcrtty_crt.{LIB_EXT}"));
             if lib.exists() {
                 return lib.to_string_lossy().to_string();
             }
         }
     }
     let home = env::var("HOME").unwrap_or_default();
-    format!("{home}/.local/lib/libcrtty_crt.so")
+    format!("{home}/.local/lib/libcrtty_crt.{LIB_EXT}")
 }
 
 fn is_custom_shader(name: &str) -> bool {
